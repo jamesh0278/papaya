@@ -13,6 +13,7 @@ from psycopg2.extras import execute_values
 
 from pipeline_constants.constants import (
         CREATE_QUERY,
+        SELECT_FROM_RAW,
         TOPIC, 
         INPUT_SCHEMA_FAILURE_MAPPING, 
         PROJECT_ROOT
@@ -305,26 +306,32 @@ def validate_input_schema(df: pd.DataFrame) -> pd.DataFrame:
 
     return validated_df, failure_rows_with_original_data
 
-#--------------Import into SQL----------------------
+#--------------SQL----------------------
 
-def import_in_postgres(df,stage):
+def db_credentials():
+    """Function that easily collects DB credentials and connects to postgres"""
 
-    #Connect to the table
-    
     load_dotenv()
-
+    
     DATABASE = os.getenv("DATABASE")
     USER_NAME = os.getenv("USERNAME")
     HOST = os.getenv("HOST")
     PASSWORD = os.getenv("PASSWORD")
     PORT = os.getenv("port")
     
-    conn = psycopg2.connect(database=DATABASE,
+    return psycopg2.connect(database=DATABASE,
                             user=USER_NAME,
                             host=HOST,
                             password=PASSWORD,
-                            port=PORT)
+                            port=PORT)   
 
+
+def import_in_postgres(df,stage):
+
+    #Connect to the table
+    
+    conn = db_credentials()
+    
     cur = conn.cursor()
     
     #Create table if not there already and get table name
@@ -333,7 +340,7 @@ def import_in_postgres(df,stage):
         table_name = 'words_raw'
         conn.commit()
 
-        print('table made')
+        print(f'Table {table_name} created')
 
     
     #Insert data into the database
@@ -342,15 +349,75 @@ def import_in_postgres(df,stage):
     #Get number of columns
     col_names = "(" + ','.join(df.columns.tolist()) +   ")"
 
+    insert_statement = f"INSERT INTO {table_name}{col_names} VALUES %s ON CONFLICT DO NOTHING RETURNING *"
 
-    insert_statement = f"INSERT INTO {table_name}{col_names} VALUES %s"
+    try:
+        
+        #insert data into table
+        inserted_values = execute_values(cur, insert_statement, values, fetch=True)
 
-    execute_values(cur, insert_statement, values)
+        #Commit changes
+        conn.commit()
 
-    #Commit changes
-    conn.commit()
+        #Verify how many words were added
+        if len(inserted_values) > 0:
+            print(f'There are {len(inserted_values)} new words inserted into {table_name}')
+
+            #If more than one new results return it and close connection
+            cur.close()
+            conn.close()
+
+            return inserted_values
+        else:
+            raise Exception('No new words have been added, cancelling script')
+    
+    except psycopg2.DatabaseError as error:
+        print("Error in inserting the data, reverting all changes using rollback. Specific issue shown below")
+        print("pgcode:", error.pgcode)
+        print("message:", error.pgerror or error)
+        
+        conn.rollback()
+        cur.close()
+        conn.close()
+
 
     #Close connection
     cur.close()
     conn.close()
+
+def get_inserted_noninserted():
+    """Get separate lists of words that were successfully inserted and those that were rejected.
+    If raw table was updated, successful list we be used for further processing 
+    If clean table was updated, successful list will be displayed for users
+    Unsuccessful list from both raw and cleaned tables will be displayed too.
+    """
+    
+    pass
+
+def load_from_postgres(stage: str, language: str) -> pd.DataFrame:
+    """Loads data from either the raw or cleaned tables, outputs results as Dataframe
+        
+        Args: 
+            stage (str): What stage of data processing (raw/cleaned)
+
+            language (str): Language of the word
+
+        Return:
+            df (pd.DataFrame): Dataframe with data to be processed
+
+    """
+    
+    #Connect to the table and get credentials
+        
+    conn = db_credentials()
+
+    cur = conn.cursor()
+
+    #Execute SQL Query
+    cur.execute(SELECT_FROM_RAW)
+
+    #Fetch the results and turn it into a pandas dataframe  
+    df = pd.DataFrame.from_records(cur.fetchall(), columns=['id', 'originalword', 'translation', 'topic', 'language'])
+
+    return df
 

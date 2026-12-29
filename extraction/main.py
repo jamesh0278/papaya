@@ -27,6 +27,8 @@ SHEET_NAME = INPUT_SHEET_NAME
 
 EXCEL_URL = INPUT_EXCEL_URL
 
+#------------------DATA IMPORT----------
+
 #import data
 if FILE_TYPE == 'Excel':
 
@@ -36,23 +38,39 @@ elif FILE_TYPE == 'CSV':
 
     import_file = import_excel_or_csv(EXCEL_URL, FILE_TYPE)
 
-#Check correct schema 
+#--------------SCHEMA VALIDATION---------------------
 
 import_file, invalid_rows = validate_input(import_file)
 
-#clean up data
+#----------------DATA CLEAN---------------------------
 
 import_file = clean_df(import_file)
 
+#----------------ADD LANGUAGE---------------------------
+
 import_file['language'] = LANGUAGE
 
-print(import_file)
+#-----------------CREATE UUID--------------------------
 
-#Create deterministic id
 import_file = get_uuid(import_file)
 
-#Reorder columns
+#-----------------REORDER COLUMNS----------------------
+
 import_file = reorder_cols(import_file)
 
-#load into postgresql 
-import_in_postgres(import_file, 'raw')
+#-----------------INSERT RAW DATA TO DB----------------
+
+#load raw data into postgresql and mark with status 'raw'
+inserted_values = import_in_postgres(import_file, 'raw')
+
+#----------------SPELLING/GRAMMAR CHECK----------------
+
+# get correct spelling and grammar for word 
+
+# If verb get verb conjugations
+
+#-----------------TEXT TO SPEECH GENERATION------------
+
+#----------------IMAGE DOWNLOAD------------------------
+
+#---------------UPDATE DB WITH DATA--------------------
